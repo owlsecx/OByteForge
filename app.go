@@ -7,7 +7,7 @@ import (
 
 const (
 	appName    = "OByteForge"
-	appVersion = "1.0.1"
+	appVersion = "1.0"
 	appAuthor  = "khaled.s.haddad"
 	appWebsite = "owlsec.org"
 	appTagline = "Hex Inspector · Editor · Binary Workbench"
