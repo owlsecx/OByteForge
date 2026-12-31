@@ -4,17 +4,17 @@
 hex view · entropy &amp; stats · strings/IOC · diff · patch · carve · XOR · ELF/PE/Mach-O</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000" alt="Platform Linux"/>
-  <img src="https://img.shields.io/badge/Category-OForensics-0a0a0a?style=flat-square&labelColor=b30000" alt="Category OForensics"/>
-  <img src="https://img.shields.io/badge/License-GPL--3.0--only-0a0a0a?style=flat-square&labelColor=b30000" alt="License GPL-3.0-only"/>
-  <img src="https://img.shields.io/badge/Go-1.22%2B-0a0a0a?style=flat-square&labelColor=b30000" alt="Go 1.22+"/>
-  <img src="https://img.shields.io/badge/Deps-stdlib%20only-0a0a0a?style=flat-square&labelColor=b30000" alt="Deps stdlib only"/>
-  <img src="https://img.shields.io/badge/OwlSec-Toolkit-0a0a0a?style=flat-square&labelColor=b30000" alt="OwlSec Toolkit"/>
-  <img src="https://img.shields.io/badge/Version-1.0-0a0a0a?style=flat-square&labelColor=b30000" alt="Version 1.0"/>
+  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Category-OForensics-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/License-GPL--3.0--only-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Go-1.22%2B-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Deps-stdlib%20only-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/OwlSec-Toolkit-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Version-2.0.0-0a0a0a?style=flat-square&labelColor=b30000"/>
 </p>
 
 <p align="center">
-  <a href="https://github.com/owlsecx/OByteForge/releases/tag/v1.0"><b>⬇️ Download v1.0</b></a> ·
+  <a href="https://github.com/owlsecx/OByteForge/releases/tag/v2.0.0"><b>⬇️ Download v2.0.0</b></a> ·
   <a href="https://owlsec.org"><b>owlsec.org</b></a>
 </p>
 
@@ -59,6 +59,7 @@ the bytes straight into code. That is OByteForge.
 - **ELF / PE / Mach-O** header + hardening inspection
 - **Convert** bytes to C array / Python / Go / Rust / base64 / hex / hexdump
 - JSON output, report save, interactive menu + CLI
+- **Carving** follows the structure of 25 formats, so a carved file equals the original
 
 ---
 
@@ -72,7 +73,7 @@ the bytes straight into code. That is OByteForge.
 ## 📥 Install / Download
 
 **Prebuilt Linux x86-64 binary** — download `OByteForge` from the
-[v1.0 release](https://github.com/owlsecx/OByteForge/releases/tag/v1.0):
+[v2.0.0 release](https://github.com/owlsecx/OByteForge/releases/tag/v2.0.0):
 
 ```bash
 chmod +x OByteForge
@@ -99,6 +100,8 @@ OByteForge --strings malware.bin --ioc
 OByteForge --carve firmware.bin --out carved/
 OByteForge --diff a.bin b.bin
 OByteForge --convert shellcode.bin --to go
+
+OByteForge --info malware.bin --save report.html   # one self-contained page
 ```
 
 ---
@@ -117,8 +120,10 @@ engines.go
 files.go
 format.go
 help.go
+html.go
 input.go
 main.go
+report_html.go
 modules.go
 settings.go
 signatures.go

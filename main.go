@@ -137,11 +137,8 @@ func cliFinish(r *Report, err error, jsonOut bool, saveFile string) int {
 	}
 	logResult(r.Test, r.Target, r.Summary())
 	if saveFile != "" {
-		content := r.Text()
-		if strings.EqualFold(filepath.Ext(saveFile), ".json") {
-			content = r.JSON()
-		}
 		target := cleanPath(saveFile)
+		content := r.content(target)
 		err := os.MkdirAll(filepath.Dir(target), 0o755)
 		if err == nil {
 			err = os.WriteFile(target, []byte(content), 0o644)

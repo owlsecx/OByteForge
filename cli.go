@@ -35,7 +35,7 @@ func cliUsage() {
 	u.F("--convert FILE --to FMT", "carray, python, go, rust, base64, hex, hexdump")
 	u.H("Output")
 	u.F("--json", "Print the report as JSON")
-	u.F("--save FILE", "Also save the report (.json → JSON)")
+	u.F("--save FILE", "Also save the report (.txt .json .html)")
 	u.F("--no-color", "Disable ANSI colours")
 	u.F("--version", "Show version")
 	u.H("Examples")
@@ -132,7 +132,7 @@ func cliMain(args []string) int {
 			}
 		}
 		end := min(int64(len(data)), off+length)
-		if jsonOut {
+		if jsonOut || saveFile != "" {
 			r = newReport("Hex Dump", p)
 			r.Add("Range", fmt.Sprintf("0x%x–0x%x", off, end))
 			r.Body = plainDump(data[off:end], off, CFG.Width)
@@ -159,7 +159,7 @@ func cliMain(args []string) int {
 		}
 	case strs != "":
 		r, err = runStrings(cleanPath(strs), minLen, !asciiOnly, ioc, grep)
-		if err == nil && !jsonOut && len(r.Rows) > 0 && !stdoutTTY {
+		if err == nil && !jsonOut && saveFile == "" && len(r.Rows) > 0 && !stdoutTTY {
 			fmt.Print(r.Copy) // piped: plain list, like strings(1)
 			return 0
 		}
@@ -211,6 +211,9 @@ func cliMain(args []string) int {
 					err = errors.New("range runs past the end of the file")
 				}
 				if err == nil {
+					err = notTheSame(p, cleanPath(out))
+				}
+				if err == nil {
 					err = os.WriteFile(cleanPath(out), data[off:off+length], 0o644)
 				}
 				if err == nil {
@@ -234,9 +237,15 @@ func cliMain(args []string) int {
 		if k, err = parseKey(key); err == nil {
 			if data, err = loadFile(cleanPath(xorF)); err == nil {
 				res := xorBytes(data, k)
+				if out == "" && (jsonOut || saveFile != "") {
+					return cliFail("--xor writes the result itself: give --out for it")
+				}
 				if out == "" {
 					os.Stdout.Write(res)
 					return 0
+				}
+				if err = notTheSame(cleanPath(xorF), cleanPath(out)); err != nil {
+					break
 				}
 				if err = os.WriteFile(cleanPath(out), res, 0o644); err == nil {
 					r = newReport("XOR Apply", xorF)
@@ -257,6 +266,15 @@ func cliMain(args []string) int {
 		if data, err = loadFile(cleanPath(convert)); err == nil {
 			var s string
 			if s, err = convertBytes(data, to, varName(convert)); err == nil {
+				if jsonOut || saveFile != "" {
+					r = newReport("Convert → "+to, convert)
+					r.Add("Input", groupDigits(int64(len(data)))+" bytes")
+					r.Body = s
+					if out != "" {
+						err = os.WriteFile(cleanPath(out), []byte(s), 0o644)
+					}
+					break
+				}
 				if out != "" {
 					err = os.WriteFile(cleanPath(out), []byte(s), 0o644)
 					if err == nil && !jsonOut {

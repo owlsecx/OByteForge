@@ -9,6 +9,25 @@ import (
 	"strings"
 )
 
+func modeOf(path string) os.FileMode {
+	if st, err := os.Stat(path); err == nil {
+		return st.Mode().Perm()
+	}
+	return 0o644
+}
+
+// notTheSame refuses to write a result over the file it was made from.
+func notTheSame(in, out string) error {
+	a, err := os.Stat(in)
+	if err != nil {
+		return nil
+	}
+	if b, err := os.Stat(out); err == nil && os.SameFile(a, b) {
+		return fmt.Errorf("%s is the input file itself", out)
+	}
+	return nil
+}
+
 func loadFile(path string) ([]byte, error) {
 	st, err := os.Stat(path)
 	if err != nil {
@@ -16,6 +35,9 @@ func loadFile(path string) ([]byte, error) {
 	}
 	if st.IsDir() {
 		return nil, fmt.Errorf("%s is a directory", path)
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
 	if st.Size() > int64(CFG.MaxLoadMiB)<<20 {
 		return nil, fmt.Errorf("file is %s — larger than the %d MiB load limit (Settings)", humanBytes(float64(st.Size())), CFG.MaxLoadMiB)

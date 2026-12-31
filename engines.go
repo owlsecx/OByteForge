@@ -60,7 +60,11 @@ func runInspect(path string) (*Report, error) {
 			r.Add("Lines", fmt.Sprintf("%s (%s)", groupDigits(int64(lf)), map[bool]string{true: "CRLF", false: "LF"}[crlf*2 > lf]))
 		}
 	}
-	if embedded := findSignatures(data, 1); len(embedded) > 0 {
+	embedded := carveFiles(data)
+	if len(embedded) > 0 && embedded[0].off == 0 {
+		embedded = embedded[1:]
+	}
+	if len(embedded) > 0 {
 		var names []string
 		for i, s := range embedded {
 			if i >= 6 {
@@ -182,6 +186,50 @@ func findAll(data []byte, p pattern, limit int) []int {
 	return out
 }
 
+// byteReader hands the regular expression one byte at a time, so \\xff in a
+// pattern means the byte FF and not a UTF-8 character.
+type byteReader struct {
+	data []byte
+	pos  int
+}
+
+func (b *byteReader) ReadRune() (rune, int, error) {
+	if b.pos >= len(b.data) {
+		return 0, 0, io.EOF
+	}
+	b.pos++
+	return rune(b.data[b.pos-1]), 1, nil
+}
+
+// bytePattern spells characters outside ASCII as the bytes they have in a file.
+func bytePattern(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		b.WriteRune(rune(s[i]))
+	}
+	return b.String()
+}
+
+// latin makes one character of every byte, so a preview keeps its length.
+func latin(b []byte) string { return bytePattern(string(b)) }
+
+func findRegex(re *regexp.Regexp, data []byte, limit int) [][2]int {
+	var out [][2]int
+	for off := 0; off < len(data) && len(out) < limit; {
+		m := re.FindReaderIndex(&byteReader{data, off})
+		if m == nil {
+			break
+		}
+		if m[1] == m[0] { // an empty match says nothing
+			off += m[0] + 1
+			continue
+		}
+		out = append(out, [2]int{off + m[0], off + m[1]})
+		off += m[1]
+	}
+	return out
+}
+
 func runSearch(path string, p pattern, regex string) (*Report, error) {
 	data, err := loadFile(path)
 	if err != nil {
@@ -192,12 +240,12 @@ func runSearch(path string, p pattern, regex string) (*Report, error) {
 	var lens []int
 	desc := p.desc
 	if regex != "" {
-		re, err := regexp.Compile(regex)
+		re, err := regexp.Compile(bytePattern(regex))
 		if err != nil {
 			return nil, fmt.Errorf("invalid regex: %v", err)
 		}
 		desc = "regex " + regex
-		for _, m := range re.FindAllIndex(data, limit) {
+		for _, m := range findRegex(re, data, limit) {
 			hits = append(hits, m[0])
 			lens = append(lens, m[1]-m[0])
 		}
@@ -212,11 +260,8 @@ func runSearch(path string, p pattern, regex string) (*Report, error) {
 	r.AddRaw("Matches", groupDigits(int64(len(hits))), float64(len(hits)), "", true)
 	var rows [][]string
 	for i, off := range hits {
-		if i >= 200 {
-			break
-		}
 		ctxStart := max(0, off-4)
-		ctxEnd := min(len(data), off+lens[i]+8)
+		ctxEnd := min(len(data), off+min(lens[i], 64)+8)
 		snippet := data[ctxStart:ctxEnd]
 		var hx strings.Builder
 		for k, c := range snippet {
@@ -233,16 +278,14 @@ func runSearch(path string, p pattern, regex string) (*Report, error) {
 				return r
 			}
 			return '.'
-		}, string(data[off:min(len(data), off+max(lens[i], 16))]))
+		}, latin(data[off:min(len(data), off+max(min(lens[i], 64), 16))]))
 		rows = append(rows, []string{strconv.Itoa(i + 1), fmt.Sprintf("0x%08x", off), groupDigits(int64(off)), hx.String(), trunc(asc, 24)})
 	}
 	if len(rows) > 0 {
-		r.SetTable([]string{"#", "Offset (hex)", "Offset", "Context", "ASCII"}, rows)
+		r.SetLong([]string{"#", "Offset (hex)", "Offset", "Context", "ASCII"}, rows, 200)
 	}
 	if len(hits) >= limit {
 		r.Note(fmt.Sprintf("Stopped after %d matches.", limit))
-	} else if len(hits) > 200 {
-		r.Note(fmt.Sprintf("Table shows the first 200 of %d matches (all offsets are in the JSON/TXT report).", len(hits)))
 	}
 	var all []string
 	for _, h := range hits {
@@ -364,25 +407,25 @@ func runStrings(path string, minLen int, wide, onlyTagged bool, grep string) (*R
 	}
 	var rows [][]string
 	var body strings.Builder
-	for i, s := range list {
+	for _, s := range list {
 		enc := "A"
 		if s.wide {
 			enc = "W"
 		}
 		fmt.Fprintf(&body, "0x%08x %s %-8s %s\n", s.off, enc, s.tag, s.text)
-		if i < 300 {
-			tag := s.tag
-			if tag != "" {
-				tag = color(tag, cOrange+cBold)
-			}
-			rows = append(rows, []string{fmt.Sprintf("0x%08x", s.off), enc, tag, trunc(s.text, 70)})
+		tag := s.tag
+		if tag != "" {
+			tag = color(tag, cOrange+cBold)
 		}
+		rows = append(rows, []string{fmt.Sprintf("0x%08x", s.off), enc, tag, s.text})
 	}
 	if len(rows) > 0 {
-		r.SetTable([]string{"Offset", "Enc", "Tag", "String"}, rows)
-	}
-	if len(list) > 300 {
-		r.Note(fmt.Sprintf("Table shows 300 of %s strings — save the report for the full list.", groupDigits(int64(len(list)))))
+		r.SetLong([]string{"Offset", "Enc", "Tag", "String"}, rows, 300)
+		var short [][]string // on the screen a long string is shortened
+		for _, row := range rows[:min(len(rows), 300)] {
+			short = append(short, []string{row[0], row[1], row[2], trunc(row[3], 70)})
+		}
+		r.colorRows = short
 	}
 	r.Body = ""
 	r.Copy = body.String()
@@ -594,7 +637,11 @@ func runDiff(pathA, pathB string, maxRanges int) (*Report, []diffRange, []byte, 
 		r.Add("Diff regions", groupDigits(int64(len(ranges))))
 		if n > 0 {
 			sim := float64(n-diffBytes) / float64(max(len(a), len(b))) * 100
-			r.AddRaw("Similarity", fmt.Sprintf("%.2f%%", sim), sim, "%", true)
+			text := fmt.Sprintf("%.2f%%", sim)
+			if text == "100.00%" {
+				text = "over 99.99%" // the files do differ
+			}
+			r.AddRaw("Similarity", text, sim, "%", true)
 		}
 		if len(ranges) > 0 {
 			r.Add("First difference", fmt.Sprintf("0x%x (%s)", ranges[0].off, groupDigits(int64(ranges[0].off))))
@@ -627,7 +674,8 @@ func runDiff(pathA, pathB string, maxRanges int) (*Report, []diffRange, []byte, 
 func sideBySide(a, b []byte, rg diffRange) {
 	w := 8
 	start := max(0, (rg.off/w)*w-w)
-	end := min(max(len(a), len(b)), rg.off+rg.length+w*2)
+	const most = 256 // bytes of one region on the screen
+	end := min(max(len(a), len(b)), rg.off+min(rg.length, most)+w*2)
 	fmt.Println(color(fmt.Sprintf("  %-10s %-26s   %-26s", "offset", "A", "B"), cCyan+cBold))
 	for off := start; off < end; off += w {
 		line := color(fmt.Sprintf("  %08x  ", off), cCyan)
@@ -648,6 +696,9 @@ func sideBySide(a, b []byte, rg diffRange) {
 		}
 		fmt.Println(line)
 	}
+	if rg.length > most {
+		hintMsg(fmt.Sprintf("… %s more bytes of this region", groupDigits(int64(rg.length-most))))
+	}
 }
 
 func runPatch(path string, offset int64, newBytes []byte, out string, inPlace bool) (*Report, error) {
@@ -667,11 +718,17 @@ func runPatch(path string, offset int64, newBytes []byte, out string, inPlace bo
 	target := out
 	if inPlace {
 		bak := path + ".bak"
+		for i := 1; ; i++ { // an earlier backup holds the file before the earlier patch
+			if _, err := os.Lstat(bak); err != nil {
+				break
+			}
+			bak = fmt.Sprintf("%s.bak%d", path, i)
+		}
 		orig, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(bak, orig, 0o644); err != nil {
+		if err := os.WriteFile(bak, orig, modeOf(path)); err != nil {
 			return nil, fmt.Errorf("cannot write backup: %v", err)
 		}
 		r.Add("Backup", bak)
@@ -680,11 +737,12 @@ func runPatch(path string, offset int64, newBytes []byte, out string, inPlace bo
 	if target == "" {
 		target = path + ".patched"
 	}
-	mode := os.FileMode(0o644)
-	if st, err := os.Stat(path); err == nil {
-		mode = st.Mode().Perm()
+	if !inPlace {
+		if err := notTheSame(path, target); err != nil {
+			return nil, fmt.Errorf("%v (use --inplace, it keeps a backup)", err)
+		}
 	}
-	if err := os.WriteFile(target, data, mode); err != nil {
+	if err := os.WriteFile(target, data, modeOf(path)); err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256(data)
@@ -723,7 +781,7 @@ func findSignatures(data []byte, from int) []sigHit {
 			}
 		}
 	}
-	sort.Slice(hits, func(i, j int) bool { return hits[i].off < hits[j].off })
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].off < hits[j].off })
 	// drop duplicates at the same offset (e.g. Mach-O fat vs Java class)
 	var out []sigHit
 	for _, h := range hits {
@@ -749,18 +807,13 @@ func runCarve(path string, outDir string) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	hits := findSignatures(data, 0)
+	hits := carveFiles(data)
 	r := newReport("Carve Embedded Files", path)
-	r.AddRaw("Signatures found", groupDigits(int64(len(hits))), float64(len(hits)), "", true)
+	r.AddRaw("Files found", groupDigits(int64(len(hits))), float64(len(hits)), "", true)
 	var rows [][]string
 	written := 0
 	for i, h := range hits {
-		next := len(data)
-		if i+1 < len(hits) {
-			next = hits[i+1].off
-		}
-		end := carveEnd(data, h, next)
-		size := end - h.off
+		size := h.end - h.off
 		dest := ""
 		if outDir != "" && size > 0 {
 			name := fmt.Sprintf("carved_%03d_0x%x.%s", i+1, h.off, h.sig.ext)
@@ -768,22 +821,25 @@ func runCarve(path string, outDir string) (*Report, error) {
 			if err := os.MkdirAll(outDir, 0o755); err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(dest, data[h.off:end], 0o644); err != nil {
+			if err := os.WriteFile(dest, data[h.off:h.end], 0o644); err != nil {
 				return nil, err
 			}
 			written++
 		}
-		if i < 300 {
-			rows = append(rows, []string{strconv.Itoa(i + 1), fmt.Sprintf("0x%08x", h.off), h.sig.name, humanBytes(float64(size)), filepath.Base(dest)})
+		saved := ""
+		if dest != "" {
+			saved = filepath.Base(dest)
 		}
+		rows = append(rows, []string{strconv.Itoa(i + 1), fmt.Sprintf("0x%08x", h.off), h.sig.name, humanBytes(float64(size)), h.state, saved})
 	}
 	if len(rows) > 0 {
-		r.SetTable([]string{"#", "Offset", "Type", "Size", "Saved as"}, rows)
+		r.SetLong([]string{"#", "Offset", "Type", "Size", "End", "Saved as"}, rows, 300)
 	}
 	if outDir != "" {
 		r.Add("Carved", fmt.Sprintf("%d file(s) → %s", written, outDir))
-	} else if len(hits) > 0 {
-		r.Note("Sizes run to the format's end marker, or to the next signature when the format has none.")
+	}
+	if len(hits) > 0 {
+		r.Note("complete: the structure of the file was followed to its end · cut off: the data ends or breaks first · estimated: up to the next signature.")
 	}
 	return r, nil
 }
@@ -854,7 +910,7 @@ func runXorBrute(path string) (*Report, error) {
 				return r
 			}
 			return '.'
-		}, string(c.out[:min(len(c.out), 48)]))
+		}, latin(c.out[:min(len(c.out), 48)]))
 		rows = append(rows, []string{strconv.Itoa(i + 1), fmt.Sprintf("0x%02x", c.key), fmt.Sprintf("%.2f", c.score), prev})
 	}
 	r.SetTable([]string{"Rank", "Key", "Score", "Preview"}, rows)
@@ -880,7 +936,11 @@ func parseKey(s string) ([]byte, error) {
 	}
 	low := strings.ToLower(s)
 	if strings.HasPrefix(low, "0x") || strings.HasPrefix(low, "hex:") {
-		return decodeHexLoose(strings.TrimPrefix(strings.TrimPrefix(s, "hex:"), "HEX:"))
+		k, err := decodeHexLoose(low[map[bool]int{true: 2, false: 4}[low[1] == 'x']:])
+		if err == nil && len(k) == 0 {
+			err = errors.New("empty key")
+		}
+		return k, err
 	}
 	return []byte(s), nil
 }
@@ -938,7 +998,7 @@ func elfReport(path string, f *os.File, ef *elf.File) *Report {
 	r.Add("OS / ABI", strings.TrimPrefix(ef.OSABI.String(), "ELFOSABI_"))
 	r.Add("Entry point", fmt.Sprintf("0x%x", ef.Entry))
 	var interp string
-	nx, relro := true, false
+	nx, relro, stackSaid := true, false, false
 	for _, p := range ef.Progs {
 		switch p.Type {
 		case elf.PT_INTERP:
@@ -946,7 +1006,7 @@ func elfReport(path string, f *os.File, ef *elf.File) *Report {
 			p.ReadAt(b, 0)
 			interp = strings.TrimRight(string(b), "\x00")
 		case elf.PT_GNU_STACK:
-			nx = p.Flags&elf.PF_X == 0
+			nx, stackSaid = p.Flags&elf.PF_X == 0, true
 		case elf.PT_GNU_RELRO:
 			relro = true
 		}
@@ -984,12 +1044,16 @@ func elfReport(path string, f *os.File, ef *elf.File) *Report {
 		relroClr = cRed
 	}
 	r.Add("PIE", yesNo(pie, "enabled (ASLR-friendly)", "disabled — fixed load address"))
-	r.Add("NX stack", yesNo(nx, "enabled", "executable stack"))
+	if stackSaid {
+		r.Add("NX stack", yesNo(nx, "enabled", "executable stack"))
+	} else {
+		r.Add("NX stack", color("not stated in the file (no GNU_STACK header)", cOrange))
+	}
 	r.Add("RELRO", color(relroTxt, relroClr))
 	r.Add("Stack canary", yesNo(symNames["__stack_chk_fail"] || symNames["__stack_chk_guard"], "present", "not found"))
 	r.Add("FORTIFY", yesNo(func() bool {
 		for n := range symNames {
-			if strings.HasSuffix(n, "_chk") && n != "__stack_chk_fail" {
+			if strings.HasSuffix(n, "_chk") && !strings.HasPrefix(n, "__stack_chk") {
 				return true
 			}
 		}

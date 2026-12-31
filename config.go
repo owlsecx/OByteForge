@@ -333,11 +333,8 @@ func offerSaveReport(r *Report) {
 		return
 	}
 	fmt.Println()
-	content, ext := r.Text(), ".txt"
-	if menuChoice([][2]string{{"1", "Text  (.txt)"}, {"2", "JSON  (.json)"}}, "Format") == "2" {
-		content, ext = r.JSON(), ".json"
-	}
-	saveToLocation([]byte(content), strings.ToLower(appName)+"_"+r.Slug()+"_"+time.Now().Format("20060102_150405")+ext)
+	ext := map[string]string{"1": ".txt", "2": ".json", "3": ".html"}[menuChoice([][2]string{{"1", "Text  (.txt)"}, {"2", "JSON  (.json)"}, {"3", "HTML  (.html)"}}, "Format")]
+	saveToLocation([]byte(r.content(ext)), strings.ToLower(appName)+"_"+r.Slug()+"_"+time.Now().Format("20060102_150405")+ext)
 }
 
 // saveToLocation lets the user pick where content is written (OWL save flow).

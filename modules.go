@@ -338,7 +338,11 @@ func moduleCarve(ctx context.Context) {
 		dir := cleanPath(askDefault("Output directory", filepath.Join(CFG.SaveDir, "carved_"+filepath.Base(path))))
 		r2, err := runCarve(path, dir)
 		if handleErr(err) {
-			okMsg(r2.Metrics[len(r2.Metrics)-1].Value)
+			for _, m := range r2.Metrics {
+				if m.Name == "Carved" {
+					okMsg(m.Value)
+				}
+			}
 			r = r2
 			r.SkipPrint = true
 		}
